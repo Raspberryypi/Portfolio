@@ -13,16 +13,23 @@ app.use(express.static(require('path').join(__dirname, '../client/dist')));
 app.use(express.json({ limit: '10kb' })); // reads JSON sent by React
 
 // The secret address comes from the .env file, never from the code
-if (process.env.MONGODB_URI) {
-  mongoose.connect(process.env.MONGODB_URI)
+// Reuse one connection; try again later if it failed
+let connecting;
+function connectDB() {
+  if (!process.env.MONGODB_URI) return Promise.resolve();
+  connecting ||= mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 5000 })
     .then(() => console.log('Connected to MongoDB'))
-    .catch((err) => console.error('MongoDB error:', err.message));
-} else {
-  console.log('No MONGODB_URI set, so the contact form will not save.');
+    .catch((err) => {
+      connecting = undefined;
+      console.error('MongoDB error:', err.message);
+    });
+  return connecting;
 }
+connectDB(); // start connecting right away
 
 app.get('/api/portfolio', async (req, res) => {
   let { projects } = data; // backup copy
+  await connectDB();
   if (mongoose.connection.readyState === 1) {
     try {
       const saved = await Project.find().sort({ id: 1 }).lean(); // lean = plain objects
@@ -47,6 +54,7 @@ function limit(req, res, next) {
 }
 
 app.post('/api/messages', limit, async (req, res) => {
+  await connectDB();
   if (mongoose.connection.readyState !== 1) { // 1 means connected
     return res.status(503).json({ error: 'The database is not connected.' });
   }
